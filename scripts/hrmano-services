@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Local services apps/app needs, on the same ports as on the host and in CI:
+#   db      postgres 17 on localhost:5432   (apps/app/compose.yaml, via docker-in-docker)
+#   salary  gRPC engine on localhost:50051  (cargo-built hrm-server, run in the background)
+#
+#   hrmano-services up [db|salary]     start (default: both)
+#   hrmano-services down [db|salary]   stop  (default: both)
+#   hrmano-services status
+#   hrmano-services logs <db|salary>
+#
+# The salary engine runs from cargo, not from apps/salary/Dockerfile: that
+# Dockerfile downloads an x86_64 protoc, so it doesn't build on arm64 hosts.
+set -euo pipefail
+
+ws="${HRMANO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/hrmano"
+salary_pid="$state_dir/salary.pid"
+salary_log="$state_dir/salary.log"
+mkdir -p "$state_dir"
+
+compose() { docker compose -f "$ws/apps/app/compose.yaml" "$@"; }
+
+salary_running() { [ -f "$salary_pid" ] && kill -0 "$(cat "$salary_pid")" 2>/dev/null; }
+
+db_up() {
+  if ! docker info >/dev/null 2>&1; then
+    echo "docker is not available: add the docker-in-docker feature to devcontainer.json" >&2
+    exit 1
+  fi
+  compose up -d --wait db
+}
+
+db_down() { compose stop db; }
+
+salary_up() {
+  if salary_running; then
+    echo "salary engine already running (pid $(cat "$salary_pid"))"
+    return
+  fi
+  (cd "$ws/apps/salary" && cargo build --release --locked -p hrm-server)
+  local target_dir
+  target_dir="$(cd "$ws/apps/salary" && cargo metadata --format-version 1 --no-deps | jq -r .target_directory)"
+  nohup "$target_dir/release/hrm-server" --ip 127.0.0.1 --port 50051 >"$salary_log" 2>&1 &
+  echo $! >"$salary_pid"
+  if ! timeout 30 bash -c "until grep -q 'server starting' '$salary_log'; do sleep 1; done"; then
+    echo "salary engine did not start, log:" >&2
+    cat "$salary_log" >&2
+    exit 1
+  fi
+  echo "salary engine on localhost:50051 (pid $(cat "$salary_pid"), log $salary_log)"
+}
+
+salary_down() {
+  if salary_running; then
+    kill "$(cat "$salary_pid")"
+    echo "salary engine stopped"
+  fi
+  rm -f "$salary_pid"
+}
+
+cmd="${1:-status}"
+what="${2:-all}"
+
+case "$cmd" in
+  up)
+    case "$what" in
+      db) db_up ;;
+      salary) salary_up ;;
+      all) db_up; salary_up ;;
+      *) echo "unknown service: $what" >&2; exit 1 ;;
+    esac ;;
+  down)
+    case "$what" in
+      db) db_down ;;
+      salary) salary_down ;;
+      all) salary_down; db_down ;;
+      *) echo "unknown service: $what" >&2; exit 1 ;;
+    esac ;;
+  status)
+    compose ps db 2>/dev/null || echo "db: docker not available"
+    if salary_running; then echo "salary: running (pid $(cat "$salary_pid"))"; else echo "salary: stopped"; fi ;;
+  logs)
+    case "$what" in
+      db) compose logs --tail 200 db ;;
+      salary) tail -n 200 "$salary_log" ;;
+      *) echo "usage: hrmano-services logs <db|salary>" >&2; exit 1 ;;
+    esac ;;
+  *)
+    sed -n '2,12p' "$0"; exit 1 ;;
+esac

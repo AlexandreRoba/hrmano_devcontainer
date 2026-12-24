@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# One-time setup of the hrmano_product workspace inside the dev container.
+# Run by devcontainer.json's postCreateCommand; safe to run again.
+#
+#   hrmano-post-create [workspace]    (default: $HRMANO_ROOT, else $PWD)
+set -euo pipefail
+
+ws="${1:-${HRMANO_ROOT:-$PWD}}"
+cd "$ws"
+
+step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+
+# Build-artifact dirs are named volumes (Linux artifacts must not mix with the
+# macOS ones on the host). A new volume mounted over a path that isn't in the
+# image is root-owned: hand it to vscode.
+step "Fixing ownership of build volumes"
+for d in apps/app/_build apps/app/deps apps/salary/target apps/public/node_modules; do
+  if [ -d "$d" ] && [ "$(stat -c %U "$d")" != "vscode" ]; then
+    sudo chown vscode:vscode "$d"
+    echo "  $d"
+  fi
+done
+
+step "Installing repo-pinned tools (mise)"
+for dir in . apps/salary infra; do
+  if [ -f "$dir/mise.toml" ]; then
+    mise trust --quiet "$dir/mise.toml"
+    (cd "$dir" && mise install)
+  fi
+done
+
+if [ -f apps/app/mix.exs ]; then
+  step "apps/app: mix deps.get"
+  (cd apps/app && mix deps.get)
+fi
+
+if [ -f apps/salary/Cargo.toml ]; then
+  step "apps/salary: cargo fetch"
+  (cd apps/salary && cargo fetch --locked)
+fi
+
+if [ -f apps/public/package-lock.json ]; then
+  step "apps/public: npm ci"
+  (cd apps/public && npm ci --no-audit --no-fund)
+fi
+
+step "Done"
+cat <<'EOF'
+  Start local services:   hrmano-services up        (postgres + salary engine)
+  Then, in apps/app:      mix setup && mix phx.server
+EOF

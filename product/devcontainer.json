@@ -1,0 +1,70 @@
+{
+  // Dev container for hrmano_product, kept outside that repo. Start it with
+  // `make up` (devcontainer up --workspace-folder ../hrmano_product --config <this file>),
+  // which also sets HRMANO_AGENT_IMAGE to the image to run.
+  // Not in .devcontainer/ on purpose: opening hrmano_devcontainer itself in an
+  // editor must not offer to reopen it in this container.
+  //
+  // The workspace is mounted at the same path as on the host, so Claude Code
+  // finds the project's memories (~/.claude/projects/<host path with dashes>).
+  "name": "hrmano agent",
+  "image": "${localEnv:HRMANO_AGENT_IMAGE}",
+  "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind,consistency=cached",
+  "workspaceFolder": "${localWorkspaceFolder}",
+  "remoteUser": "vscode",
+
+  "features": {
+    // Postgres (apps/app/compose.yaml) and docker builds. "moby": false is
+    // required on Debian 13 (no Moby packages); installs Docker CE instead.
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "moby": false
+    }
+  },
+
+  "mounts": [
+    // Claude Code config, memories and plugins (superpowers) from the host.
+    "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind,consistency=cached",
+
+    // Linux build artifacts in volumes, so they never mix with the macOS ones
+    // in the bind-mounted repo (NIFs, sharp, cargo fingerprints).
+    "source=hrmano-app-build,target=${containerWorkspaceFolder}/apps/app/_build,type=volume",
+    "source=hrmano-app-deps,target=${containerWorkspaceFolder}/apps/app/deps,type=volume",
+    "source=hrmano-salary-target,target=${containerWorkspaceFolder}/apps/salary/target,type=volume",
+    "source=hrmano-public-node-modules,target=${containerWorkspaceFolder}/apps/public/node_modules,type=volume",
+
+    // Download caches, kept across rebuilds.
+    "source=hrmano-cargo-registry,target=/usr/local/cargo/registry,type=volume",
+    "source=hrmano-hex-cache,target=/home/vscode/.hex,type=volume"
+  ],
+
+  "containerEnv": {
+    "HRMANO_ROOT": "${containerWorkspaceFolder}",
+    "MISE_TRUSTED_CONFIG_PATHS": "${containerWorkspaceFolder}",
+    // Claude Code keeps its config (.claude.json) and login (.credentials.json)
+    // in the mounted ~/.claude, so they survive rebuilds. The macOS host uses
+    // ~/.claude.json and the Keychain instead, so the two don't collide.
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+  },
+
+  "forwardPorts": [4000, 8080],
+  "portsAttributes": {
+    "4000": { "label": "apps/app (Phoenix)" },
+    "8080": { "label": "apps/public (Eleventy)" }
+  },
+
+  "postCreateCommand": "hrmano-post-create",
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "jakebecker.elixir-ls",
+        "phoenixframework.phoenix",
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml",
+        "zxh404.vscode-proto3",
+        "hashicorp.terraform"
+      ]
+    }
+  }
+}

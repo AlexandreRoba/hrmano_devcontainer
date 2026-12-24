@@ -1,0 +1,70 @@
+# Build the agent dev container image and push it to Docker Hub.
+#
+# Inspired by julie-ng/julieio-agent-devcontainer's publish workflow: it uses
+# Docker's reusable builder, which builds on a native runner per platform,
+# signs the attestations and pushes the image.
+#
+# Setup (repo Settings → Secrets and variables → Actions):
+#   - variable DOCKERHUB_USERNAME: your Docker Hub account
+#   - secret   DOCKERHUB_TOKEN:    a Docker Hub access token with Read & Write
+#
+# Tags pushed to docker.io/<DOCKERHUB_USERNAME>/hrmano-agent-devcontainer:
+#   latest       every build of main (push, weekly rebuild, manual run on main)
+#   sha-<short>  every build
+#   1.2.3, 1.2   git tags v1.2.3
+name: publish image
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+    # Only changes that affect the image. (Path filters don't apply to tags.)
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - scripts/**
+      - .github/workflows/publish.yml
+    tags:
+      - 'v*'
+  # Weekly rebuild: picks up security fixes in the moving debian13 base and
+  # new gh/Chromium packages without a commit.
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    uses: docker/github-builder/.github/workflows/build.yml@v1
+    permissions:
+      contents: read # to fetch the repository content
+      id-token: write # for signing attestations and cache entries with GitHub OIDC
+    with:
+      output: image
+      push: true
+      # Only Apple silicon runs this image. Built on a native arm64 runner
+      # (ubuntu-26.04-arm); add linux/amd64 here for an Intel/AMD machine.
+      platforms: linux/arm64
+      cache: true
+      cache-mode: max
+      meta-images: |
+        docker.io/${{ vars.DOCKERHUB_USERNAME }}/hrmano-agent-devcontainer
+      meta-tags: |
+        type=raw,value=latest,enable={{is_default_branch}}
+        type=sha,format=short
+        type=semver,pattern={{version}}
+        type=semver,pattern={{major}}.{{minor}}
+    secrets:
+      registry-auths: |
+        - registry: docker.io
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # The Dockerfile's optional `github_token` secret: avoids GitHub API rate
+      # limits when mise downloads tools from GitHub releases.
+      build-secrets: |
+        github_token: ${{ toJSON(secrets.GITHUB_TOKEN) }}

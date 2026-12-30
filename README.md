@@ -141,7 +141,7 @@ cd apps/app && mix setup && mix phx.server   # http://localhost:4000
 ### What the devcontainer.json does
 
 - **Same path as the host.** The repo is mounted at its own host path (`${localWorkspaceFolder}`), so Claude Code finds the project's memories (`~/.claude/projects/-Users-aroba-Developer-hrmano-hrmano-product` for yours).
-- **`~/.claude` from the host** brings your settings, plugins (superpowers) and memories. `CLAUDE_CONFIG_DIR` points there, so the container's login (`.credentials.json`) and config (`.claude.json`) survive rebuilds. They live in the host's `~/.claude`, which the Mac's Claude Code doesn't read (it uses the Keychain and `~/.claude.json`). You log in once inside the container.
+- **`~/.claude` from the host** brings your settings, plugins (superpowers) and memories. `CLAUDE_CONFIG_DIR` points there, so the container's login (`.credentials.json`) and config (`.claude.json`) survive rebuilds. They live in the host's `~/.claude`, which the Mac's Claude Code doesn't read (it uses the Keychain and `~/.claude.json`). You log in once inside the container (see [Things to know](#things-to-know)).
 - **Build artifacts live in named volumes:** `apps/app/_build`, `apps/app/deps`, `apps/salary/target` and `apps/public/node_modules`. Linux NIFs, `sharp` and cargo builds never mix with the macOS ones in your checkout, so builds on the Mac and in the container don't break each other.
 - **Docker-in-docker** (`"moby": false`, which Debian 13 requires) runs Postgres and lets the agent build the app and salary images.
 - **Hex and cargo download caches** are kept in volumes across rebuilds.
@@ -188,6 +188,15 @@ To replace the key, delete it from the agent's GitHub account (Settings → SSH 
 
 ## Things to know
 
+- **Claude Code login.** Log in from the container's shell, not from inside Claude Code:
+
+  ```bash
+  make enter
+  claude auth login     # open the printed URL on the Mac, paste the code back
+  claude auth status    # "loggedIn": true
+  ```
+
+  The container has no browser, so open the printed URL in your browser on the Mac, signed in to your Claude account. Then paste the code the page shows at the `Paste code here` prompt. The login is saved in `~/.claude/.credentials.json` and survives `make update`. If Claude Code keeps asking you to log in, check `claude auth status` and run `claude auth login` again. It's also needed when the login expires (`loginExpiresAt` in the status).
 - **Host hooks.** Hooks in your host `~/.claude/settings.json` that call macOS tools (rex, for example) will fail inside the container. Claude Code continues anyway.
 - **GitHub access.** The agent pushes and opens PRs as its own account (see [Agent git identity](#agent-git-identity)). The project's `.claude/settings.json` still asks before `git push`.
 - **Playwright MCP.** Add it with the system Chromium (Playwright's own has no linux-arm64 build):

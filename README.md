@@ -17,6 +17,15 @@ Run them from this folder. `make` on its own runs `make help`.
 | `make enter` | Opens a zsh shell inside the running container, in the product folder. Use it to run `hrmano-services`, `mix`, `cargo` and so on yourself. Run `make up` first. |
 | `make down` | Stops and removes the container. The volumes stay (deps, `_build`, `target`, `node_modules`, caches), so the next `make up` is quick. Nothing in hrmano_product is touched. |
 
+### Features (one dev container each)
+
+| Command | What it does |
+|---|---|
+| `make feature NAME=x` | Creates a git worktree of hrmano_product at `../hrmano_features/x` on branch `feature/x` (from `origin/main`, or the existing branch), pulls the latest image, and writes the worktree's `.devcontainer/devcontainer.json`. Open the folder in Zed and accept "Reopen in Dev Container". Same as the `/devcontainer-create-json x` skill. |
+| `make features` | Lists the feature worktrees, their branch and the state of their container. |
+| `make feature-rm NAME=x` | Removes the feature's container, its volumes (including its Postgres data) and the worktree. The branch is kept. It refuses if the worktree has uncommitted changes or commits that aren't pushed; `FORCE=1` overrides. |
+| `make install` | Installs the `/devcontainer-create-json`, `/devcontainer-list` and `/devcontainer-remove` skills in `~/.claude/skills`, and links `hrmano-feature` into `~/.local/bin`, both pointing at this checkout. Run it again after a skill changes. |
+
 ### Image
 
 | Command | What it does |
@@ -39,6 +48,8 @@ Set them on the command line, for example `make update TAG=sha-abc1234`, or chan
 | `TAG` | `latest` | Image tag, for example `1.2.3` or `sha-abc1234` to go back to an earlier build. |
 | `PRODUCT` | `../hrmano_product` | The repo the container works on. |
 | `CONFIG` | `product/devcontainer.json` | The devcontainer config. |
+| `FEATURES` | `../hrmano_features` | Where feature worktrees go. |
+| `NAME` | unset | Feature name for `make feature` and `make feature-rm`: lowercase letters, digits and dashes. |
 | `PLATFORM` | this machine's (`linux/arm64` on Apple silicon) | Platform for `make build` and `make pull`. |
 | `DEVCONTAINER` | `npx -y @devcontainers/cli@0.93.0` | Dev Containers CLI command. Set it to `devcontainer` if it's installed. |
 | `GITHUB_TOKEN` | unset | `make build` only: token for GitHub downloads during the build. |
@@ -57,6 +68,44 @@ make build && make down up
 # ...then, once it's pushed and published
 make update
 ```
+
+## One dev container per feature (Zed)
+
+Each feature gets its own worktree, branch and container. Several features can run at once without sharing builds, Postgres or the salary engine.
+
+None of it needs this folder once it's installed. Claude started from any folder (hrmano_product, Zed's agent panel...) has the skills, and the `hrmano-feature` command works from any terminal on the Mac:
+
+| Skill | Command | What it does |
+|---|---|---|
+| `/devcontainer-create-json x` | `hrmano-feature create x` | worktree `../hrmano_features/x` on `feature/x` with its `devcontainer.json`; the skill also opens it in Zed |
+| `/devcontainer-list` | `hrmano-feature list` | feature worktrees, their branch and container state |
+| `/devcontainer-remove x` | `hrmano-feature rm x` | removes the container, volumes and worktree, keeps the branch; refuses with unpushed or uncommitted work (`FORCE=1 hrmano-feature rm x` overrides; the skill never does) |
+
+0. Once: `make install` (from this folder), and in Zed's settings (`~/.config/zed/settings.json`):
+   ```json
+   "file_scan_inclusions": [".env*", ".devcontainer/**"],
+   ```
+   Zed skips folders that git ignores, and `.devcontainer/` is git-excluded, so without this Zed finds no dev container config ("Found 0 configurations" in its log). `.env*` is Zed's default and must stay in the list.
+1. In Claude Code on the Mac (a terminal or Zed's agent panel), run `/devcontainer-create-json payslip-export`. You can also run `hrmano-feature create payslip-export` in any terminal.
+2. The skill opens `../hrmano_features/payslip-export` in Zed. Accept "Reopen in Dev Container", or use the command palette: "Project: Open Remote" → "Connect Dev Container". The first start runs `hrmano-post-create`, which takes a few minutes.
+3. In Zed's terminal, which now runs inside the container, start `claude`. Review its work as it goes: the files, Zed's git panel and its signed commits as `aroba-agent`. When done, it pushes `feature/payslip-export` and you review the pull request.
+4. After the merge, run `make feature-rm NAME=payslip-export`.
+
+Tested on 30 December 2026 with Zed 1.33.0: Zed built the container from the generated config, the setup script ran, and in Zed's terminal the user is `vscode` (uid 1000) with Docker working and signed commits as `aroba-agent`.
+
+The generated `devcontainer.json` follows `product/devcontainer.json`, with plain paths instead of `${localEnv:…}`, because Zed doesn't run through the Makefile. It differs in these ways:
+- the container is named `hrmano-<feature>`;
+- the build volumes are `hrmano-f-<feature>-*`, and only the agent identity and download caches are shared;
+- the main repo's `.git` is mounted at the same path, because a worktree's `.git` file points into it;
+- there are no `forwardPorts`, because every feature uses the same ports;
+- `updateRemoteUserUID` is `false`. Otherwise Zed changes `vscode` to your Mac uid (501), and `vscode` can no longer write to the tools in the image, which belong to uid 1000. The dev container CLI only does that on Linux hosts.
+
+`.devcontainer/` is excluded in hrmano_product's `.git/info/exclude`, so it's never committed.
+
+Things to know:
+- Each container runs its own Docker (Postgres) and compiles Elixir and Rust. Three or four at once need a fair amount of memory in Docker's settings.
+- A worktree has its own path, so Claude Code keeps separate project memories for it under `~/.claude/projects/`. They're not the ones from `../hrmano_product`.
+- The agent can write to the main repo's `.git`. Before, it could write to the whole product folder, so this gives it no new access.
 
 ## What's in the image
 

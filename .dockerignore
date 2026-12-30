@@ -2,3 +2,5 @@
 product/
 *.md
 Makefile
+scripts/host/
+skills/

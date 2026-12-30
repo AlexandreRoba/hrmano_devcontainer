@@ -16,6 +16,15 @@ CONFIG   ?= $(CURDIR)/product/devcontainer.json
 # The agent's git identity, mounted read-only into the container.
 AGENT_GITCONFIG ?= $(CURDIR)/product/agent.gitconfig
 
+# Feature worktrees (make feature NAME=...), one dev container each.
+FEATURES ?= $(abspath $(CURDIR)/../hrmano_features)
+export HRMANO_PRODUCT  := $(PRODUCT)
+export HRMANO_FEATURES := $(FEATURES)
+FEATURE_CMD = $(CURDIR)/scripts/host/hrmano-feature
+SKILLS_DIR ?= $(HOME)/.claude/skills
+BIN_DIR    ?= $(HOME)/.local/bin
+SKILLS      = devcontainer-create-json devcontainer-list devcontainer-remove
+
 # Read by product/devcontainer.json (${localEnv:...}).
 export HRMANO_AGENT_IMAGE := $(IMAGE):$(TAG)
 export HRMANO_AGENT_GITCONFIG := $(AGENT_GITCONFIG)
@@ -28,7 +37,7 @@ DC_ARGS       = --workspace-folder "$(PRODUCT)" --config "$(CONFIG)"
 comma  := ,
 SECRET := $(if $(GITHUB_TOKEN),--secret id=github_token$(comma)env=GITHUB_TOKEN,)
 
-.PHONY: help pull update up enter claude down build shell
+.PHONY: help pull update up enter claude down build shell feature features feature-rm install install-skill
 
 help:
 	@echo "image:   $(HRMANO_AGENT_IMAGE)"
@@ -42,6 +51,11 @@ help:
 	@echo "make pull     pull the image only"
 	@echo "make build    build the image locally instead (same name and tag)"
 	@echo "make shell    throwaway shell in the image"
+	@echo
+	@echo "make feature NAME=x      worktree ../hrmano_features/x (branch feature/x) + its devcontainer.json"
+	@echo "make features            feature worktrees and their containers"
+	@echo "make feature-rm NAME=x   remove a feature's container, volumes and worktree (keeps the branch)"
+	@echo "make install             install the /devcontainer-* skills and hrmano-feature in ~/.local/bin"
 
 ## Pull the published image.
 pull:
@@ -79,3 +93,34 @@ build:
 ## Open a throwaway shell in the image (no workspace, no mounts).
 shell:
 	docker run --rm -it $(HRMANO_AGENT_IMAGE) zsh
+
+## Create a feature worktree with its own devcontainer.json (open it in Zed).
+feature:
+	@test -n "$(NAME)" || { echo "usage: make feature NAME=<feature-name>" >&2; exit 1; }
+	@$(FEATURE_CMD) create "$(NAME)"
+
+## List feature worktrees and the state of their containers.
+features:
+	@$(FEATURE_CMD) list
+
+## Remove a feature's container, volumes and worktree. FORCE=1 skips the
+## uncommitted/unpushed checks.
+feature-rm:
+	@test -n "$(NAME)" || { echo "usage: make feature-rm NAME=<feature-name>" >&2; exit 1; }
+	@$(FEATURE_CMD) rm "$(NAME)"
+
+## Install the /devcontainer-create-json, /devcontainer-list and
+## /devcontainer-remove skills for Claude Code on this Mac, pointing at this
+## checkout, and link hrmano-feature into $(BIN_DIR).
+install:
+	@for s in $(SKILLS); do \
+	  mkdir -p "$(SKILLS_DIR)/$$s"; \
+	  sed 's|@HRMANO_DEVCONTAINER@|$(CURDIR)|g' "skills/$$s/SKILL.md" > "$(SKILLS_DIR)/$$s/SKILL.md"; \
+	  echo "installed $(SKILLS_DIR)/$$s/SKILL.md"; \
+	done
+	@mkdir -p "$(BIN_DIR)"
+	@ln -sfn "$(FEATURE_CMD)" "$(BIN_DIR)/hrmano-feature"
+	@echo "linked $(BIN_DIR)/hrmano-feature -> $(FEATURE_CMD)"
+
+## Old name of `make install`.
+install-skill: install

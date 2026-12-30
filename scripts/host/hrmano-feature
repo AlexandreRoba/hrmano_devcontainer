@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# One dev container per feature, run on the Mac (not in a container).
+#
+#   hrmano-feature create <name>   worktree ../hrmano_features/<name> on branch
+#                                  feature/<name>, with its .devcontainer/devcontainer.json;
+#                                  open that folder in Zed and "Reopen in Dev Container"
+#   hrmano-feature list            feature worktrees and their containers
+#   hrmano-feature rm <name>       remove the container, its volumes and the worktree
+#                                  (the branch is kept; refused if work isn't pushed)
+#
+# Environment (the Makefile sets these):
+#   HRMANO_PRODUCT    the hrmano_product checkout        (default ../hrmano_product)
+#   HRMANO_FEATURES   where feature worktrees go         (default ../hrmano_features)
+#   HRMANO_AGENT_IMAGE      image to run, pulled on create
+#   HRMANO_AGENT_GITCONFIG  the agent's git identity, mounted read-only
+set -euo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
+product="${HRMANO_PRODUCT:-$(cd "$here/.." && pwd)/hrmano_product}"
+features="${HRMANO_FEATURES:-$(cd "$here/.." && pwd)/hrmano_features}"
+image="${HRMANO_AGENT_IMAGE:-docker.io/alexandreroba/hrmano-agent-devcontainer:latest}"
+gitconfig="${HRMANO_AGENT_GITCONFIG:-$here/product/agent.gitconfig}"
+
+die() { echo "hrmano-feature: $*" >&2; exit 1; }
+step() { printf '\033[1;34m==> %s\033[0m\n' "$*"; }
+
+[ -f /.dockerenv ] && die "run this on the host, not inside a dev container"
+
+# Feature names become branch, folder and volume names: keep them simple.
+check_name() {
+  [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] ||
+    die "feature name must be lowercase letters, digits and dashes (got '${1:-}')"
+}
+
+containers_of() { docker ps -aq --filter "label=devcontainer.local_folder=$1"; }
+
+create() {
+  local name="$1"; check_name "$name"
+  local wt="$features/$name" branch="feature/$name"
+  [ -d "$product/.git" ] || die "not a git checkout: $product"
+  [ -f "$gitconfig" ] || die "agent gitconfig not found: $gitconfig"
+  command -v jq >/dev/null || die "jq is required"
+
+  if [ -e "$wt" ]; then
+    echo "worktree exists: $wt (rewriting its devcontainer.json)"
+  else
+    step "Worktree $wt on $branch"
+    git -C "$product" fetch --quiet origin
+    mkdir -p "$features"
+    if git -C "$product" show-ref --verify --quiet "refs/heads/$branch"; then
+      git -C "$product" worktree add "$wt" "$branch"
+    else
+      git -C "$product" worktree add -b "$branch" "$wt" origin/main
+    fi
+  fi
+
+  # .devcontainer/ is local only: excluded in the main repo, which covers its worktrees.
+  local exclude; exclude="$(git -C "$product" rev-parse --git-common-dir)/info/exclude"
+  case "$exclude" in /*) ;; *) exclude="$product/$exclude" ;; esac
+  grep -qxF '/.devcontainer/' "$exclude" 2>/dev/null || echo '/.devcontainer/' >>"$exclude"
+
+  step "Pulling $image"
+  docker pull --quiet "$image" >/dev/null
+
+  step "Writing $wt/.devcontainer/devcontainer.json"
+  mkdir -p "$wt/.devcontainer"
+  local gitdir; gitdir="$(cd "$product" && cd "$(git rev-parse --git-common-dir)" && pwd)"
+  jq -n \
+    --arg name "hrmano: $name" --arg image "$image" --arg wt "$wt" \
+    --arg home "$HOME" --arg gitdir "$gitdir" --arg gitconfig "$gitconfig" \
+    --arg vol "hrmano-f-$name" '
+    {
+      name: $name,
+      image: $image,
+      # same path as on the Mac, so Claude Code finds its memories
+      workspaceMount: "source=\($wt),target=\($wt),type=bind,consistency=cached",
+      workspaceFolder: $wt,
+      remoteUser: "vscode",
+      # keep vscode at uid 1000, which owns the tools in the image (Zed would
+      # otherwise change it to the Mac user uid, 501)
+      updateRemoteUserUID: false,
+      # a readable container name (docker ps, Docker Desktop, OrbStack)
+      runArgs: ["--name", "hrmano-\($name | ltrimstr("hrmano: "))"],
+      features: {
+        "ghcr.io/devcontainers/features/docker-in-docker:2": { moby: false }
+      },
+      mounts: [
+        "source=\($home)/.claude,target=/home/vscode/.claude,type=bind,consistency=cached",
+        # the worktree .git file points into the main repo .git
+        "source=\($gitdir),target=\($gitdir),type=bind,consistency=cached",
+        # this feature: Linux build artifacts
+        "source=\($vol)-app-build,target=\($wt)/apps/app/_build,type=volume",
+        "source=\($vol)-app-deps,target=\($wt)/apps/app/deps,type=volume",
+        "source=\($vol)-salary-target,target=\($wt)/apps/salary/target,type=volume",
+        "source=\($vol)-public-node-modules,target=\($wt)/apps/public/node_modules,type=volume",
+        # shared by all features: agent identity and download caches
+        "source=\($gitconfig),target=/etc/hrmano/agent.gitconfig,type=bind,readonly",
+        "source=hrmano-agent-keys,target=/home/vscode/.agent-keys,type=volume",
+        "source=hrmano-agent-gh,target=/home/vscode/.config/gh,type=volume",
+        "source=hrmano-cargo-registry,target=/usr/local/cargo/registry,type=volume",
+        "source=hrmano-hex-cache,target=/home/vscode/.hex,type=volume"
+      ],
+      containerEnv: {
+        HRMANO_ROOT: $wt,
+        MISE_TRUSTED_CONFIG_PATHS: $wt,
+        CLAUDE_CONFIG_DIR: "/home/vscode/.claude",
+        GIT_CONFIG_GLOBAL: "/etc/hrmano/agent.gitconfig"
+      },
+      postCreateCommand: "hrmano-post-create"
+    }' >"$wt/.devcontainer/devcontainer.json"
+
+  echo
+  echo "Ready: $wt"
+  echo "  open it in Zed (zed '$wt') and accept \"Reopen in Dev Container\""
+  echo "  or without Zed: make up PRODUCT='$wt' CONFIG='$wt/.devcontainer/devcontainer.json'"
+}
+
+list() {
+  local wt name ids state
+  printf '%-28s %-34s %s\n' FEATURE BRANCH CONTAINER
+  git -C "$product" worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' |
+    while read -r wt; do
+      case "$wt" in "$features"/*) ;; *) continue ;; esac
+      name="${wt#"$features"/}"
+      ids="$(containers_of "$wt")"
+      if [ -n "$ids" ]; then
+        state="$(docker inspect -f '{{.State.Status}}' $ids | paste -sd, -)"
+      else
+        state="none"
+      fi
+      printf '%-28s %-34s %s\n' "$name" "$(git -C "$wt" branch --show-current)" "$state"
+    done
+}
+
+rm_feature() {
+  local name="$1"; check_name "$name"
+  local wt="$features/$name"
+  [ -d "$wt" ] || die "no feature worktree: $wt"
+  if [ "${FORCE:-}" != 1 ]; then
+    [ -z "$(git -C "$wt" status --porcelain)" ] ||
+      die "$wt has uncommitted changes (FORCE=1 to remove anyway)"
+    [ -z "$(git -C "$wt" rev-list HEAD --not --remotes)" ] ||
+      die "feature/$name has commits that aren't pushed (FORCE=1 to remove anyway)"
+  fi
+  local ids dind=""; ids="$(containers_of "$wt")"
+  if [ -n "$ids" ]; then
+    # the docker-in-docker feature's /var/lib/docker volume (Postgres data, images)
+    dind="$(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' $ids | tr ' ' '\n' | grep '^dind-var-lib-docker-' || true)"
+    step "Removing container"; docker rm -f $ids >/dev/null
+  fi
+  step "Removing volumes"
+  for v in app-build app-deps salary-target public-node-modules; do
+    docker volume rm "hrmano-f-$name-$v" >/dev/null 2>&1 || true
+  done
+  for v in $dind; do docker volume rm "$v" >/dev/null 2>&1 || true; done
+  step "Removing worktree (branch feature/$name is kept)"
+  git -C "$product" worktree remove --force "$wt"
+}
+
+case "${1:-}" in
+  create) shift; create "${1:-}" ;;
+  list) list ;;
+  rm) shift; rm_feature "${1:-}" ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

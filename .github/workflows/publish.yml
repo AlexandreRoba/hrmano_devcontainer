@@ -25,6 +25,7 @@ on:
       - Dockerfile
       - .dockerignore
       - scripts/**
+      - "!scripts/host/**"   # run on the Mac, not in the image
       - .github/workflows/publish.yml
     tags:
       - 'v*'

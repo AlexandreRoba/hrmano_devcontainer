@@ -170,20 +170,19 @@ How it's set up:
 1. From your account, invite the agent account as a collaborator with **Write** access to hrmano_product (repo Settings → Collaborators), and accept the invitation as the agent.
 2. In `product/agent.gitconfig`, set `name` to the agent's login, and `email` to its noreply address, `<id>+<login>@users.noreply.github.com`. Get the id with `gh api users/<login> --jq .id`.
 3. `make up`. Post-create creates the signing key and shows the identity.
-4. In the container (`make enter`), log in to GitHub **as the agent**. Open the link in a private browser window where you're signed in as the agent, not as yourself:
+4. In the container (`make enter`), log in to GitHub **as the agent**. Type the command on one line:
 
    ```bash
-   gh auth login --hostname github.com --git-protocol https --web --scopes admin:ssh_signing_key
+   gh auth login --hostname github.com --git-protocol https --web
    ```
 
-5. Register the signing key on the agent's account, then check:
+   The container has no browser, so `gh` fails to open one ("Failed opening a web browser…"). That's expected; leave it waiting. On the Mac, in a private browser window signed in as the agent (not as yourself), open https://github.com/login/device, enter the code `gh` printed and authorize. The container then shows `✓ Logged in as <agent>`.
 
-   ```bash
-   hrmano-agent-git register
-   hrmano-agent-git status
-   ```
+5. Register the signing key on the agent's account, as a **Signing Key**:
+   - **By hand (recommended):** `cat ~/.agent-keys/id_ed25519.pub` in the container, then on https://github.com/settings/ssh/new (as the agent) choose key type **Signing Key** and paste it. The agent's token then needs no permission over its own keys.
+   - **Or from the container:** `gh auth refresh --hostname github.com --scopes admin:ssh_signing_key`, then `hrmano-agent-git register`.
 
-   `status` shows the author, the key fingerprint, the GitHub login and whether the key is registered.
+6. Check with `hrmano-agent-git status`. It shows the author, the key fingerprint, the GitHub login and whether the key is registered.
 
 To replace the key, delete it from the agent's GitHub account (Settings → SSH and GPG keys) and remove the `hrmano-agent-keys` volume. The next `make up` creates a new key; register it again.
 

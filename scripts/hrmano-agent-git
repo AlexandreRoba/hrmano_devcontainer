@@ -45,8 +45,11 @@ setup() {
 }
 
 registered() {
-  # Needs the admin:ssh_signing_key (or read:ssh_signing_key) token scope.
-  gh api user/ssh_signing_keys --jq '.[].key' 2>/dev/null | grep -qF "$(cut -d' ' -f1,2 "$key.pub")"
+  # An account's signing keys are public: no token scope needed, so this also
+  # works when the key was added by hand in GitHub's settings.
+  local login
+  login="$(gh api user --jq .login 2>/dev/null)" || return 1
+  gh api "users/$login/ssh_signing_keys" --jq '.[].key' 2>/dev/null | grep -qF "$(cut -d' ' -f1,2 "$key.pub")"
 }
 
 status() {
@@ -64,7 +67,7 @@ status() {
       if registered; then
         say "          signing key registered: commits show as Verified"
       else
-        warn "          signing key not found on $login (or the token can't read it): hrmano-agent-git register"
+        warn "          signing key not on $login yet: hrmano-agent-git register, or add it by hand (see README)"
       fi
     fi
   else

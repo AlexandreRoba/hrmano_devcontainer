@@ -1,0 +1,37 @@
+# Git config for the agent in the hrmano dev container.
+#
+# Mounted read-only at /etc/hrmano/agent.gitconfig, with GIT_CONFIG_GLOBAL
+# pointing at it (see devcontainer.json): every commit in the container uses
+# this identity, the agent can't change it, and a ~/.gitconfig that an editor
+# copies in from the host is ignored.
+
+[user]
+	# The agent's GitHub account; email is its noreply address, so commits are
+	# linked to the account and the address stays private.
+	name = aroba-agent
+	email = 373137114+aroba-agent@users.noreply.github.com
+	# Created by `hrmano-agent-git setup`, kept in the hrmano-agent-keys volume.
+	signingkey = /home/vscode/.agent-keys/id_ed25519
+
+[gpg]
+	format = ssh
+[gpg "ssh"]
+	allowedSignersFile = /home/vscode/.agent-keys/allowed_signers
+[commit]
+	gpgsign = true
+[tag]
+	gpgsign = true
+
+# Talk to GitHub over HTTPS with the agent's gh token (`gh auth login` as the
+# agent), also for remotes cloned with SSH URLs: the container has no SSH keys.
+[url "https://github.com/"]
+	insteadOf = git@github.com:
+	insteadOf = ssh://git@github.com/
+[credential "https://github.com"]
+	helper =
+	helper = !gh auth git-credential
+
+[init]
+	defaultBranch = main
+[pull]
+	rebase = false

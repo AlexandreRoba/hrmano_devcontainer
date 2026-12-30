@@ -167,7 +167,7 @@ RUN printf '%s\n' \
     echo 'eval "$(mise activate bash)"' >> /etc/bash.bashrc
 
 # Helper scripts (post-create setup, local services).
-COPY --chmod=0755 scripts/hrmano-post-create scripts/hrmano-services /usr/local/bin/
+COPY --chmod=0755 scripts/hrmano-post-create scripts/hrmano-services scripts/hrmano-agent-git /usr/local/bin/
 
 USER vscode
 
@@ -217,7 +217,9 @@ RUN install -d -o vscode -g vscode \
         /home/vscode/.cache \
         /home/vscode/.config \
         /home/vscode/.hex \
-        "${CARGO_HOME}/registry"
+        /home/vscode/.config/gh \
+        "${CARGO_HOME}/registry" && \
+    install -d -m 0700 -o vscode -g vscode /home/vscode/.agent-keys
 
 # ---- Sanity check at build time --------------------------------------------
 # Chromium gets two checks: --headless --screenshot proves it renders, and the

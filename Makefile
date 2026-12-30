@@ -13,8 +13,12 @@ PLATFORM ?= linux/$(shell uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm6
 PRODUCT  ?= $(abspath $(CURDIR)/../hrmano_product)
 CONFIG   ?= $(CURDIR)/product/devcontainer.json
 
-# Read by product/devcontainer.json ("image": "${localEnv:HRMANO_AGENT_IMAGE}").
+# The agent's git identity, mounted read-only into the container.
+AGENT_GITCONFIG ?= $(CURDIR)/product/agent.gitconfig
+
+# Read by product/devcontainer.json (${localEnv:...}).
 export HRMANO_AGENT_IMAGE := $(IMAGE):$(TAG)
+export HRMANO_AGENT_GITCONFIG := $(AGENT_GITCONFIG)
 
 # Dev Containers CLI; set DEVCONTAINER=devcontainer to use an installed one.
 DEVCONTAINER ?= npx -y @devcontainers/cli@0.93.0
@@ -48,6 +52,7 @@ pull:
 ## The image is pulled if it isn't local yet; `make update` gets a newer one.
 up:
 	@test -d "$(PRODUCT)" || { echo "PRODUCT not found: $(PRODUCT)" >&2; exit 1; }
+	@test -f "$(AGENT_GITCONFIG)" || { echo "AGENT_GITCONFIG not found: $(AGENT_GITCONFIG)" >&2; exit 1; }
 	$(DEVCONTAINER) up $(DC_ARGS)
 
 ## Pull the latest image, then recreate the container from it.

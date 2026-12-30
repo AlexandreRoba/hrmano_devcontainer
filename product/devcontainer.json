@@ -32,6 +32,13 @@
     "source=hrmano-salary-target,target=${containerWorkspaceFolder}/apps/salary/target,type=volume",
     "source=hrmano-public-node-modules,target=${containerWorkspaceFolder}/apps/public/node_modules,type=volume",
 
+    // The agent's git identity (product/agent.gitconfig), read-only so the
+    // agent can't change it. GIT_CONFIG_GLOBAL below points git at it.
+    "source=${localEnv:HRMANO_AGENT_GITCONFIG},target=/etc/hrmano/agent.gitconfig,type=bind,readonly",
+    // The agent's commit-signing key and its gh login, kept across rebuilds.
+    "source=hrmano-agent-keys,target=/home/vscode/.agent-keys,type=volume",
+    "source=hrmano-agent-gh,target=/home/vscode/.config/gh,type=volume",
+
     // Download caches, kept across rebuilds.
     "source=hrmano-cargo-registry,target=/usr/local/cargo/registry,type=volume",
     "source=hrmano-hex-cache,target=/home/vscode/.hex,type=volume"
@@ -43,7 +50,8 @@
     // Claude Code keeps its config (.claude.json) and login (.credentials.json)
     // in the mounted ~/.claude, so they survive rebuilds. The macOS host uses
     // ~/.claude.json and the Keychain instead, so the two don't collide.
-    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+    "GIT_CONFIG_GLOBAL": "/etc/hrmano/agent.gitconfig"
   },
 
   "forwardPorts": [4000, 8080],

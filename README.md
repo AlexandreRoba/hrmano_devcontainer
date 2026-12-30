@@ -77,9 +77,10 @@ The base image is `mcr.microsoft.com/devcontainers/base:debian13`. It's Debian 1
 | | `@playwright/mcp` 0.0.88 + Chromium | browser for checking and screenshotting the UI |
 | general | `mise`, `gh`, `jq`, `yq`, `psql` 17, `git`, `zsh` | |
 
-Two helper scripts are in `/usr/local/bin`:
+Three helper scripts are in `/usr/local/bin`:
 
 - `hrmano-post-create`: one-time workspace setup (see below). It's safe to run again.
+- `hrmano-agent-git setup|status|register`: the agent's signing key and git identity (see [Agent git identity](#agent-git-identity)).
 - `hrmano-services up|down|status|logs [db|salary]` starts what `apps/app` needs on the same ports as on the host and in CI:
   - Postgres 17 on `localhost:5432`, from `apps/app/compose.yaml`, through docker-in-docker.
   - The salary engine on `localhost:50051`, built with cargo and run in the background.
@@ -144,6 +145,7 @@ cd apps/app && mix setup && mix phx.server   # http://localhost:4000
 - **Build artifacts live in named volumes:** `apps/app/_build`, `apps/app/deps`, `apps/salary/target` and `apps/public/node_modules`. Linux NIFs, `sharp` and cargo builds never mix with the macOS ones in your checkout, so builds on the Mac and in the container don't break each other.
 - **Docker-in-docker** (`"moby": false`, which Debian 13 requires) runs Postgres and lets the agent build the app and salary images.
 - **Hex and cargo download caches** are kept in volumes across rebuilds.
+- **The agent's git identity** is mounted read-only, and its signing key and `gh` login are kept in volumes (see [Agent git identity](#agent-git-identity)).
 
 ### Tested
 
@@ -153,10 +155,42 @@ On Apple silicon, with `make up PRODUCT=<a clone of hrmano_product>`:
 - `apps/app`: `mix compile --warnings-as-errors` passed, and `mix test` gave 1194 tests, 0 failures, against Postgres and the engine started by `hrmano-services`.
 - `apps/public`: `npm run build` passed.
 
+## Agent git identity
+
+Commits made in the container are authored by the agent's own GitHub account and signed with the agent's own SSH key, so on GitHub they show as **Verified** and clearly come from the agent, not from you. Your commits on the Mac are unchanged.
+
+How it's set up:
+
+- **Identity:** [`product/agent.gitconfig`](product/agent.gitconfig) sets the agent's name, noreply email, SSH commit signing and HTTPS access to GitHub. It's mounted read-only at `/etc/hrmano/agent.gitconfig`, and `GIT_CONFIG_GLOBAL` points git at it. The agent can't change its identity (`git config --global` fails), and a `~/.gitconfig` an editor copies in from the Mac is ignored.
+- **Signing key:** generated inside the container by `hrmano-agent-git setup` (post-create runs it), kept in the `hrmano-agent-keys` volume so it survives `make update`. It never exists on the Mac.
+- **GitHub access:** git uses `gh` as its credential helper, and `git@github.com:` remotes are rewritten to HTTPS, so pushes use the agent's `gh` login. That login is kept in the `hrmano-agent-gh` volume.
+
+**One-time setup:**
+
+1. From your account, invite the agent account as a collaborator with **Write** access to hrmano_product (repo Settings → Collaborators), and accept the invitation as the agent.
+2. In `product/agent.gitconfig`, set `name` to the agent's login, and `email` to its noreply address, `<id>+<login>@users.noreply.github.com`. Get the id with `gh api users/<login> --jq .id`.
+3. `make up`. Post-create creates the signing key and shows the identity.
+4. In the container (`make enter`), log in to GitHub **as the agent**. Open the link in a private browser window where you're signed in as the agent, not as yourself:
+
+   ```bash
+   gh auth login --hostname github.com --git-protocol https --web --scopes admin:ssh_signing_key
+   ```
+
+5. Register the signing key on the agent's account, then check:
+
+   ```bash
+   hrmano-agent-git register
+   hrmano-agent-git status
+   ```
+
+   `status` shows the author, the key fingerprint, the GitHub login and whether the key is registered.
+
+To replace the key, delete it from the agent's GitHub account (Settings → SSH and GPG keys) and remove the `hrmano-agent-keys` volume. The next `make up` creates a new key; register it again.
+
 ## Things to know
 
 - **Host hooks.** Hooks in your host `~/.claude/settings.json` that call macOS tools (rex, for example) will fail inside the container. Claude Code continues anyway.
-- **GitHub access.** For the agent to push or open PRs, run `gh auth login` inside the container, ideally with a fine-grained token limited to hrmano_product, then `gh auth setup-git`. The project's `.claude/settings.json` already asks before `git push`.
+- **GitHub access.** The agent pushes and opens PRs as its own account (see [Agent git identity](#agent-git-identity)). The project's `.claude/settings.json` still asks before `git push`.
 - **Playwright MCP.** Add it with the system Chromium (Playwright's own has no linux-arm64 build):
 
   ```bash

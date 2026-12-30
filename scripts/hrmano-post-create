@@ -14,7 +14,7 @@ step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 # macOS ones on the host). A new volume mounted over a path that isn't in the
 # image is root-owned: hand it to vscode.
 step "Fixing ownership of build volumes"
-for d in apps/app/_build apps/app/deps apps/salary/target apps/public/node_modules; do
+for d in apps/app/_build apps/app/deps apps/salary/target apps/public/node_modules "$HOME/.config/gh"; do
   if [ -d "$d" ] && [ "$(stat -c %U "$d")" != "vscode" ]; then
     sudo chown vscode:vscode "$d"
     echo "  $d"
@@ -42,6 +42,13 @@ fi
 if [ -f apps/public/package-lock.json ]; then
   step "apps/public: npm ci"
   (cd apps/public && npm ci --no-audit --no-fund)
+fi
+
+step "Agent git identity"
+if hrmano-agent-git setup; then
+  hrmano-agent-git status || true
+else
+  echo "  commits will fail until the agent identity is mounted (see above)"
 fi
 
 step "Done"

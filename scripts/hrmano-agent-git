@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# The agent's git identity: commits made in the container are authored by the
+# agent's GitHub account and signed with its own SSH key.
+#
+#   hrmano-agent-git setup      create the signing key (once) and allowed_signers
+#   hrmano-agent-git status     show the identity, the key, and whether GitHub knows it
+#   hrmano-agent-git register   add the signing key to the agent's GitHub account
+#
+# The identity itself comes from the read-only git config that
+# devcontainer.json mounts and points GIT_CONFIG_GLOBAL at
+# (hrmano_devcontainer/product/agent.gitconfig). The key lives in the
+# hrmano-agent-keys volume, so it survives container rebuilds.
+set -euo pipefail
+
+keys="$HOME/.agent-keys"
+key="$keys/id_ed25519"
+signers="$keys/allowed_signers"
+
+say()  { printf '%s\n' "$*"; }
+warn() { printf '\033[1;33m%s\033[0m\n' "$*" >&2; }
+
+identity() {
+  name="$(git config --global user.name || true)"
+  email="$(git config --global user.email || true)"
+  if [ -z "${GIT_CONFIG_GLOBAL:-}" ] || [ -z "$name" ] || [ -z "$email" ]; then
+    warn "No agent git identity: GIT_CONFIG_GLOBAL must point at the agent's gitconfig"
+    warn "(product/agent.gitconfig, mounted by devcontainer.json; start the container with make up)."
+    return 1
+  fi
+}
+
+gh_logged_in() { gh auth status --hostname github.com >/dev/null 2>&1; }
+
+setup() {
+  identity || return 1
+  # A volume mounted where the image has no such dir is root-owned.
+  [ -O "$keys" ] || sudo chown vscode:vscode "$keys"
+  chmod 700 "$keys"
+  if [ ! -f "$key" ]; then
+    ssh-keygen -q -t ed25519 -N "" -C "$email (hrmano agent commit signing)" -f "$key"
+    say "Created the agent's signing key: $key.pub"
+  fi
+  # Lets `git log --show-signature` verify the agent's commits locally.
+  printf '%s namespaces="git" %s\n' "$email" "$(cut -d' ' -f1,2 "$key.pub")" >"$signers"
+}
+
+registered() {
+  # Needs the admin:ssh_signing_key (or read:ssh_signing_key) token scope.
+  gh api user/ssh_signing_keys --jq '.[].key' 2>/dev/null | grep -qF "$(cut -d' ' -f1,2 "$key.pub")"
+}
+
+status() {
+  identity || return 1
+  say "Author:   $name <$email>"
+  if [ -f "$key" ]; then
+    say "Signing:  $(ssh-keygen -lf "$key.pub" | cut -d' ' -f1,2)"
+  else
+    warn "Signing:  no key yet (run: hrmano-agent-git setup)"
+  fi
+  if gh_logged_in; then
+    login="$(gh api user --jq .login 2>/dev/null || echo '?')"
+    say "GitHub:   logged in as $login"
+    if [ -f "$key" ]; then
+      if registered; then
+        say "          signing key registered: commits show as Verified"
+      else
+        warn "          signing key not found on $login (or the token can't read it): hrmano-agent-git register"
+      fi
+    fi
+  else
+    warn "GitHub:   not logged in. Log in as the AGENT account (use a private browser window):"
+    warn "          gh auth login --hostname github.com --git-protocol https --web --scopes admin:ssh_signing_key"
+  fi
+}
+
+register() {
+  setup
+  gh_logged_in || { warn "Log in first: gh auth login --hostname github.com --git-protocol https --web --scopes admin:ssh_signing_key"; exit 1; }
+  if registered; then
+    say "Signing key already registered on $(gh api user --jq .login)."
+    return
+  fi
+  gh ssh-key add "$key.pub" --type signing --title "hrmano devcontainer commit signing"
+}
+
+case "${1:-status}" in
+  setup) setup ;;
+  status) status ;;
+  register) register ;;
+  *) sed -n '2,12p' "$0"; exit 1 ;;
+esac
